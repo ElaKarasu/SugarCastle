@@ -6,6 +6,7 @@ public class BridgeLever : MonoBehaviour
     public Transform player;
     public Transform bridge;
     public GameObject gapObstacle;
+    public SoldierAI[] soldiers;
     public float interactDistance = 2f;
     public float raiseHeight = 3f;
     public float moveTime = 1f;
@@ -29,10 +30,26 @@ public class BridgeLever : MonoBehaviour
         {
             isUp = !isUp;
 
-            if (isUp) gapObstacle.SetActive(true);
+            if (isUp)
+            {
+                DropSoldiers();
+                gapObstacle.SetActive(true);
+            }
 
             Vector3 target = isUp ? downPos + Vector3.up * raiseHeight : downPos;
             StartCoroutine(MoveBridge(target));
+        }
+    }
+
+    void DropSoldiers()
+    {
+        foreach (SoldierAI soldier in soldiers)
+        {
+            Vector3 offset = soldier.transform.position - downPos;
+            if (Mathf.Abs(offset.x) < 1.7f && Mathf.Abs(offset.z) < 2.5f)
+            {
+                soldier.FallIntoRiver(downPos);
+            }
         }
     }
 

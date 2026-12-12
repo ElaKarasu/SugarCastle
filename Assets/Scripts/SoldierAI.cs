@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -13,24 +14,31 @@ public class SoldierAI : MonoBehaviour
     public float searchWaitTime = 3f;
     public float patrolSpeed = 2f;
     public float chaseSpeed = 4f;
+    public float fallTime = 0.7f;
+    public float respawnTime = 3f;
 
     public State state = State.Patrol;
 
     NavMeshAgent agent;
     int pointIndex;
     Vector3 lastSeenPos;
+    Vector3 spawnPos;
+    Quaternion spawnRot;
     float searchTimer;
     bool caught;
+    bool falling;
 
     void Start()
     {
         agent = GetComponent<NavMeshAgent>();
+        spawnPos = transform.position;
+        spawnRot = transform.rotation;
         GoToNextPoint();
     }
 
     void Update()
     {
-        if (caught) return;
+        if (caught || falling) return;
 
         bool sees = CanSeePlayer();
 
@@ -87,6 +95,39 @@ public class SoldierAI : MonoBehaviour
             agent.isStopped = true;
             GameManager.Instance.Lose();
         }
+    }
+
+    public void FallIntoRiver(Vector3 riverCenter)
+    {
+        if (caught || falling) return;
+        StartCoroutine(FallRoutine(riverCenter));
+    }
+
+    IEnumerator FallRoutine(Vector3 riverCenter)
+    {
+        falling = true;
+        agent.enabled = false;
+
+        Vector3 start = transform.position;
+        Vector3 end = start + Vector3.down * 3f;
+        end.z = Mathf.Clamp(start.z, riverCenter.z - 1.3f, riverCenter.z + 1.3f);
+
+        float t = 0f;
+        while (t < 1f)
+        {
+            t += Time.deltaTime / fallTime;
+            transform.position = Vector3.Lerp(start, end, t * t);
+            yield return null;
+        }
+
+        yield return new WaitForSeconds(respawnTime);
+
+        transform.SetPositionAndRotation(spawnPos, spawnRot);
+        agent.enabled = true;
+        state = State.Patrol;
+        pointIndex = 0;
+        falling = false;
+        GoToNextPoint();
     }
 
     bool CanSeePlayer()
