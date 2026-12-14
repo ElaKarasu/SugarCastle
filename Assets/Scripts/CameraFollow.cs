@@ -7,6 +7,13 @@ public class CameraFollow : MonoBehaviour
     public float angle = 60f;
     public float smooth = 5f;
 
+    // Kamerayi hemen prensesin ustune getirir.
+    public void Snap()
+    {
+        transform.rotation = Quaternion.Euler(angle, 0f, 0f);
+        transform.position = target.position - transform.forward * distance;
+    }
+
     void LateUpdate()
     {
         if (target == null) return;

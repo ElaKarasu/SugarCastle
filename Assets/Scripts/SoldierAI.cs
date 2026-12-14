@@ -17,6 +17,11 @@ public class SoldierAI : MonoBehaviour
     public float fallTime = 0.7f;
     public float respawnTime = 3f;
 
+    [Header("Candy ball")]
+    public CandyBall candyBall;
+    public float throwMinDistance = 4f;
+    public float throwCooldown = 6f;
+
     public State state = State.Patrol;
 
     NavMeshAgent agent;
@@ -25,30 +30,79 @@ public class SoldierAI : MonoBehaviour
     Vector3 spawnPos;
     Quaternion spawnRot;
     float searchTimer;
-    bool caught;
+    float speedMultiplier = 1f;
     bool falling;
+    bool throwing;
+    float nextThrowTime;
+    CandyBall heldBall;
+    float throwAimUntil;
 
-    void Start()
+    public bool IsFalling
+    {
+        get { return falling; }
+    }
+
+    public bool IsThrowing
+    {
+        get { return throwing; }
+    }
+
+    void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
         spawnPos = transform.position;
         spawnRot = transform.rotation;
+    }
+
+    // Tur basinda ve prenses yakalaninca GameManager cagirir.
+    public void ResetSoldier(float newSpeedMultiplier)
+    {
+        StopThrow();
+        speedMultiplier = newSpeedMultiplier;
+        Respawn();
+    }
+
+    void Respawn()
+    {
+        agent.enabled = false;
+        transform.SetPositionAndRotation(spawnPos, spawnRot);
+        agent.enabled = true;
+        falling = false;
+        state = State.Patrol;
+        searchTimer = 0f;
+        pointIndex = 0;
         GoToNextPoint();
     }
 
     void Update()
     {
-        if (caught || falling) return;
+        if (falling) return;
+
+        agent.isStopped = GameManager.Instance.Entering;
+        if (agent.isStopped)
+        {
+            agent.velocity = Vector3.zero;
+            return;
+        }
+
+        if (throwing)
+        {
+            // Topu birakana kadar prensese donuk durur.
+            if (heldBall != null || Time.time < throwAimUntil) FacePlayer();
+            CheckCatch();
+            return;
+        }
 
         bool sees = CanSeePlayer();
 
         switch (state)
         {
             case State.Patrol:
-                agent.speed = patrolSpeed;
+                agent.speed = patrolSpeed * speedMultiplier * PowerUps.SoldierSpeed;
                 if (sees)
                 {
                     state = State.Chase;
+                    lastSeenPos = player.position;
                 }
                 else if (!agent.pathPending && agent.remainingDistance < 0.5f)
                 {
@@ -57,11 +111,12 @@ public class SoldierAI : MonoBehaviour
                 break;
 
             case State.Chase:
-                agent.speed = chaseSpeed;
+                agent.speed = chaseSpeed * speedMultiplier * PowerUps.SoldierSpeed;
                 if (sees)
                 {
                     lastSeenPos = player.position;
                     agent.SetDestination(player.position);
+                    if (CanThrow()) StartCoroutine(ThrowRoutine());
                 }
                 else
                 {
@@ -72,7 +127,7 @@ public class SoldierAI : MonoBehaviour
                 break;
 
             case State.Search:
-                agent.speed = patrolSpeed;
+                agent.speed = patrolSpeed * speedMultiplier * PowerUps.SoldierSpeed;
                 if (sees)
                 {
                     state = State.Chase;
@@ -83,23 +138,75 @@ public class SoldierAI : MonoBehaviour
                     if (searchTimer >= searchWaitTime)
                     {
                         state = State.Patrol;
+                        // Kovaladi ama kaybetti: prenses kacmayi basardi.
+                        Cards.Add(CardId.CatchMe);
                         GoToNextPoint();
                     }
                 }
                 break;
         }
 
+        CheckCatch();
+    }
+
+    void CheckCatch()
+    {
         if (Vector3.Distance(transform.position, player.position) < catchDistance)
         {
-            caught = true;
-            agent.isStopped = true;
-            GameManager.Instance.Lose();
+            GameManager.Instance.Caught();
         }
+    }
+
+    bool CanThrow()
+    {
+        return candyBall != null && !PowerUps.SoldiersSlowed && GameManager.Instance.ThrowingAllowed && Time.time >= nextThrowTime
+            && Vector3.Distance(transform.position, player.position) > throwMinDistance;
+    }
+
+    // Durur, yerden seker topu alir ve prensese firlatir.
+    IEnumerator ThrowRoutine()
+    {
+        throwing = true;
+        throwAimUntil = Time.time + SoldierAnim.PickTime;
+        nextThrowTime = Time.time + throwCooldown;
+        agent.ResetPath();
+        agent.velocity = Vector3.zero;
+
+        yield return new WaitForSeconds(SoldierAnim.PickTime);
+        heldBall = Instantiate(candyBall);
+        heldBall.Hold(GetComponentInChildren<SoldierAnim>().RightHand);
+
+        yield return new WaitForSeconds(SoldierAnim.ReleaseTime - SoldierAnim.PickTime);
+        heldBall.Throw(player, player.GetComponent<NavMeshAgent>().velocity);
+        heldBall = null;
+
+        yield return new WaitForSeconds(SoldierAnim.EndTime - SoldierAnim.ReleaseTime);
+        throwing = false;
+        lastSeenPos = player.position;
+    }
+
+    // Duserse veya tur yenilenirse elindeki top da kaybolur.
+    void StopThrow()
+    {
+        StopAllCoroutines();
+        throwing = false;
+        if (heldBall != null) Destroy(heldBall.gameObject);
+        heldBall = null;
+    }
+
+    void FacePlayer()
+    {
+        Vector3 dir = player.position - transform.position;
+        dir.y = 0f;
+        if (dir == Vector3.zero) return;
+        transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(dir), 360f * Time.deltaTime);
     }
 
     public void FallIntoRiver(Vector3 riverCenter)
     {
-        if (caught || falling) return;
+        if (falling) return;
+        Cards.Add(CardId.Splash);
+        StopThrow();
         StartCoroutine(FallRoutine(riverCenter));
     }
 
@@ -109,7 +216,7 @@ public class SoldierAI : MonoBehaviour
         agent.enabled = false;
 
         Vector3 start = transform.position;
-        Vector3 end = start + Vector3.down * 3f;
+        Vector3 end = start + Vector3.down * 5f;
         end.z = Mathf.Clamp(start.z, riverCenter.z - 1.3f, riverCenter.z + 1.3f);
 
         float t = 0f;
@@ -122,22 +229,20 @@ public class SoldierAI : MonoBehaviour
 
         yield return new WaitForSeconds(respawnTime);
 
-        transform.SetPositionAndRotation(spawnPos, spawnRot);
-        agent.enabled = true;
-        state = State.Patrol;
-        pointIndex = 0;
-        falling = false;
-        GoToNextPoint();
+        Respawn();
     }
 
     bool CanSeePlayer()
     {
+        if (GameManager.Instance.PlayerSafe) return false;
+
         Vector3 dir = player.position - transform.position;
 
         if (dir.magnitude > viewDistance) return false;
         if (Vector3.Angle(transform.forward, dir) > viewAngle / 2f) return false;
 
-        if (Physics.Raycast(transform.position, dir.normalized, out RaycastHit hit, viewDistance))
+        if (Physics.Raycast(transform.position, dir.normalized, out RaycastHit hit, viewDistance,
+            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
         {
             return hit.transform == player;
         }

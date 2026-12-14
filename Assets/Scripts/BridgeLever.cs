@@ -15,6 +15,21 @@ public class BridgeLever : MonoBehaviour
     bool moving;
     Vector3 downPos;
 
+    public bool IsUp
+    {
+        get { return isUp; }
+    }
+
+    // Prenses yeterince yakinsa ve kopru hareket etmiyorsa true olur.
+    public bool CanUse
+    {
+        get
+        {
+            if (moving || GameManager.Instance.Waiting || GameManager.Instance.Entering) return false;
+            return Vector3.Distance(player.position, transform.position) <= interactDistance;
+        }
+    }
+
     void Start()
     {
         downPos = bridge.position;
@@ -23,12 +38,12 @@ public class BridgeLever : MonoBehaviour
 
     void Update()
     {
-        if (moving) return;
-        if (Vector3.Distance(player.position, transform.position) > interactDistance) return;
+        if (!CanUse) return;
 
         if (Input.GetKeyDown(KeyCode.E))
         {
             isUp = !isUp;
+            GameAudio.Play("Lever");
 
             if (isUp)
             {
